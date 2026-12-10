@@ -42,6 +42,7 @@ from sqlalchemy.ext.asyncio import AsyncSession, async_session
 from app.core.database import init_db, get_db, async_session_factory
 from app.core.config import config
 from app.user.routes import router as user_router
+from app.product.routes import router as product_router
 
 def _setup_logging() -> None:
     import logging
@@ -151,6 +152,7 @@ env.globals["canonical_url"] = lambda request: str(request.url).split("?")[0]
 templates = Jinja2Templates(env=env)
 
 app.include_router(user_router)
+app.include_router(product_router)
 
 _API_PREFIXES = ("/api", "/auth", "/health")
 

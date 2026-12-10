@@ -40,7 +40,7 @@ async def _resolve_user(
         return None, "Сессия истекла, войдите заново"
 
     user = await db.get(User, token_row.user_id)
-    if user is None or not user.is_active:
+    if user is None or not user.is_activate:
         return None, "Пользователь не найден или заблокирован"
     return user, None
 

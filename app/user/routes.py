@@ -25,7 +25,8 @@ import time
 
 logger = logging.getLogger(__name__)
 
-router = APIRouter(tags=["users"])
+router = APIRouter(prefix="/auth", tags=["users"])
+
 
 _logout_bearer = HTTPBearer(auto_error=False)
 
@@ -70,7 +71,7 @@ def _reset_link(request: Request, token: str) -> str:
     return str(request.base_url).rstrip("/") + f"/auth/password/reset?token={token}"
 
 
-@router.post("/auth/register")
+@router.post("/register")
 async def register(data: UserRegister, request: Request, db: AsyncSession = Depends(get_db)):
     if not _check_login_rate_limit(f"ip:{_client_ip(request)}"):
         raise HTTPException(
@@ -115,7 +116,7 @@ async def register(data: UserRegister, request: Request, db: AsyncSession = Depe
     }
 
 
-@router.post("/auth/verify-email")
+@router.post("/verify-email")
 async def verify_email(data: EmailVerify, db: AsyncSession = Depends(get_db)):
     result = await db.execute(
         select(User).where(User.verification_token == hash_token(data.token))
@@ -138,7 +139,7 @@ async def verify_email(data: EmailVerify, db: AsyncSession = Depends(get_db)):
     return {"message": "Email подтверждён. Теперь можно войти.", "username": user.username}
 
 
-@router.post("/auth/resend-verification")
+@router.post("/resend-verification")
 async def resend_verification(data: EmailResend, request: Request, db: AsyncSession = Depends(get_db)):
     allowed = _check_login_rate_limit(data.email)
     if allowed:
@@ -158,7 +159,7 @@ async def resend_verification(data: EmailResend, request: Request, db: AsyncSess
         return {"message": "Если email зарегистрирован и не подтверждён, письмо отправлено"}
 
 
-@router.post("/auth/login")
+@router.post("/login")
 async def login(data: UserLogin, request: Request, db: AsyncSession = Depends(get_db)):
     if not _check_login_rate_limit(data.email):
         raise HTTPException(
@@ -215,7 +216,7 @@ async def login(data: UserLogin, request: Request, db: AsyncSession = Depends(ge
     }
 
 
-@router.post("/auth/logout")
+@router.post("/logout")
 async def logout(
         credentials: HTTPAuthorizationCredentials = Depends(_logout_bearer),
         db: AsyncSession = Depends(get_db)
@@ -228,7 +229,7 @@ async def logout(
     return {"message": "Выход выполнен"}
 
 
-@router.post("/auth/password/reset")
+@router.post("/password/reset")
 async def password_reset_request(
         data: PasswordResetRequest,
         request: Request,
@@ -251,7 +252,7 @@ async def password_reset_request(
     return {"message": "Если email зарегистрирован, письмо отправлено"}
 
 
-@router.post("/auth/password/reset/confirm")
+@router.post("/password/reset/confirm")
 async def password_reset_confirm(
         data: PasswordResetConfirm,
         db: AsyncSession = Depends(get_db)
@@ -279,7 +280,7 @@ async def password_reset_confirm(
     return {"message": "Пароль оновлён. Теперь можно войти с новым паролем."}
 
 
-@router.post("/auth/password/change")
+@router.post("/password/change")
 async def password_change(
         data: PasswordChange,
         user: User = Depends(get_current_user),
@@ -298,7 +299,7 @@ async def password_change(
     return {"message": "Пароль успешно изменён"}
 
 
-@router.get("/api/profile")
+@router.get("/profile")
 async def profile(user: User = Depends(get_current_user), db: AsyncSession = Depends(get_db)):
     return {
         "id": user.id,
