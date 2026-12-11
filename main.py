@@ -1,4 +1,5 @@
 import asyncio
+from pathlib import Path
 import os
 import sys
 import time
@@ -102,8 +103,6 @@ def _abs_url(request: Request, path: str) -> str:
 @asynccontextmanager
 async def lifespan(app: FastAPI):
     await init_db()
-    async with async_session_factory() as db:
-        print('1')
     yield
 
 app = FastAPI(
@@ -150,11 +149,12 @@ env = Environment(
 )
 env.globals["canonical_url"] = lambda request: str(request.url).split("?")[0]
 templates = Jinja2Templates(env=env)
-
+UPLOAD_DIR = Path(config.UPLOAD_DIR)
+UPLOAD_DIR.mkdir(parents=True, exist_ok=True)
 app.include_router(user_router)
 app.include_router(product_router)
 
-_API_PREFIXES = ("/api", "/auth", "/health")
+_API_PREFIXES = ("/api", "/auth", "/health", "/products")
 
 
 def _wants_json(request: Request) -> bool:
@@ -167,11 +167,26 @@ def _wants_json(request: Request) -> bool:
     return False
 
 
+def _render(request: Request, name: str, status_code: int = 200):
+    """Рендерит шаблон; при его отсутствии отдаёт простой ответ, чтобы не падать повторно."""
+    try:
+        return templates.TemplateResponse(
+            request, name, {"request": request, "debug": config.DEBUG}, status_code=status_code
+        )
+    except Exception:
+        import logging
+        logging.getLogger(__name__).exception("шаблон %s недоступен", name)
+        return JSONResponse(
+            status_code=status_code,
+            content={"detail": "Шаблон недоступен" if status_code == 500 else "Not Found"},
+        )
+
+
 @app.exception_handler(404)
 async def not_found_handler(request: Request, exc: HTTPException):
     if _wants_json(request):
         return JSONResponse(status_code=404, content={"detail": exc.detail or "Not Found"})
-    return templates.TemplateResponse(request, "errors/404.html", {"request": request}, status_code=404)
+    return _render(request, "errors/404.html", status_code=404)
 
 
 @app.exception_handler(500)
@@ -180,12 +195,12 @@ async def server_error_handler(request: Request, exc: Exception):
     logging.getLogger(__name__).exception("unhandled error on %s", request.url.path)
     if _wants_json(request):
         return JSONResponse(status_code=500, content={"detail": "Internal Server Error"})
-    return templates.TemplateResponse(request, "errors/500.html", {"request": request}, status_code=500)
+    return _render(request, "errors/500.html", status_code=500)
 
 
 @app.get("/")
 async def index(request: Request):
-    return templates.TemplateResponse(request, "/index.html", {"request": request})
+    return _render(request, "index.html")
 
 
 @app.get("/health")
@@ -200,7 +215,12 @@ async def health(db: AsyncSession = Depends(get_db)):
 
 @app.get("/login")
 async def login_page(request: Request):
-    return templates.TemplateResponse(request, "login.html", {"request": request})
+    return _render(request, "login.html")
+
+
+@app.get("/catalog")
+async def catalog_page(request: Request):
+    return _render(request, "catalog.html")
 
 
 if __name__ == "__main__":

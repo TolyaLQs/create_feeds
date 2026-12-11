@@ -40,7 +40,8 @@ target_metadata = Base.metadata
 # Функция для получения URL базы данных
 def get_url() -> str:
     from app.core.config import config  # Здесь вы получаете настройки из вашего config
-    return config.DATABASE_URL
+    # AVITO_ALEMBIC_URL_OVERRIDE задаётся database.py при миграции SQLite-фолбэка
+    return os.environ.get("AVITO_ALEMBIC_URL_OVERRIDE") or config.DATABASE_URL
 
 if not get_url():
     print("[FATAL] Не задана переменная DATABASE_URL (окружение или .env)")

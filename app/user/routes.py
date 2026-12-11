@@ -1,5 +1,3 @@
-from unittest import result
-
 from fastapi import APIRouter, Depends, HTTPException, Query, Request
 from fastapi.responses import JSONResponse
 from fastapi.security import HTTPBearer, HTTPAuthorizationCredentials
@@ -81,7 +79,7 @@ async def register(data: UserRegister, request: Request, db: AsyncSession = Depe
 
     existing_email = await db.execute(select(User).where(User.email == data.email))
     if existing_email.scalar_one_or_none():
-        raise HTTPException(status_code=400, detail="Email уже зарегестрирован")
+        raise HTTPException(status_code=400, detail="Email уже зарегистрирован")
 
     existing_username = await db.execute(select(User).where(User.username == data.username))
     if existing_username.scalar_one_or_none():
@@ -100,7 +98,12 @@ async def register(data: UserRegister, request: Request, db: AsyncSession = Depe
         ),
     )
     db.add(user)
-    await db.commit()
+    try:
+        await db.commit()
+    except IntegrityError:
+        # гонка: email/username заняли между проверкой и коммитом
+        await db.rollback()
+        raise HTTPException(status_code=409, detail="Email или имя пользователя уже заняты")
 
     if is_verified:
         return {
@@ -141,22 +144,25 @@ async def verify_email(data: EmailVerify, db: AsyncSession = Depends(get_db)):
 
 @router.post("/resend-verification")
 async def resend_verification(data: EmailResend, request: Request, db: AsyncSession = Depends(get_db)):
-    allowed = _check_login_rate_limit(data.email)
-    if allowed:
-        result = await db.execute(select(User).where(User.email == data.email))
-        user = result.scalar_one_or_none()
-        if user is not None and not user.is_verified:
-            raw = secrets.token_urlsafe(32)
-            user.verification_token = hash_token(raw)
-            user.verification_token_expires = datetime.utcnow() + timedelta(
-                hours=config.VERIFY_TOKEN_TTL_HOURS
-            )
-            await db.commit()
-            link = _verify_link(request, raw)
-            send_verification_email(user.email, link)
-            logger.info("Повторное письмо со ссылкой подтверждения отправлено на %s",
-                        user.email)
-        return {"message": "Если email зарегистрирован и не подтверждён, письмо отправлено"}
+    if not _check_login_rate_limit(data.email):
+        raise HTTPException(
+            status_code=429,
+            detail="Слишком много запросов. Попробуйте позже.",
+        )
+    result = await db.execute(select(User).where(User.email == data.email))
+    user = result.scalar_one_or_none()
+    if user is not None and not user.is_verified:
+        raw = secrets.token_urlsafe(32)
+        user.verification_token = hash_token(raw)
+        user.verification_token_expires = datetime.utcnow() + timedelta(
+            hours=config.VERIFY_TOKEN_TTL_HOURS
+        )
+        await db.commit()
+        link = _verify_link(request, raw)
+        send_verification_email(user.email, link)
+        logger.info("Повторное письмо со ссылкой подтверждения отправлено на %s",
+                    user.email)
+    return {"message": "Если email зарегистрирован и не подтверждён, письмо отправлено"}
 
 
 @router.post("/login")

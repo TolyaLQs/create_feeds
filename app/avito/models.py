@@ -29,7 +29,7 @@ class AvitoCategory(Base):
     slug: Mapped[str] = mapped_column(String(300), unique=True, index=True)
     status: Mapped[bool] = mapped_column(Boolean, default=True)
 
-    products: Mapped[list["AvitoProduct"]] = relationship("AvitoProduct", secondary="avito_product_to_catecory", back_populates="categories", lazy="selectin")
+    products: Mapped[list["AvitoProduct"]] = relationship("AvitoProduct", secondary="avito_product_to_category", back_populates="categories", lazy="selectin")
 
 
 class AvitoProductToCategory(Base):

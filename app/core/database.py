@@ -56,6 +56,7 @@ def _install_sqlite_pragmas(eng: AsyncEngine) -> None:
         cursor = dbapi_connection.cursor()
         cursor.execute("PRAGMA journal_mode=WAL")
         cursor.execute("PRAGMA busy_timeout=5000")
+        cursor.execute("PRAGMA foreign_keys=ON")
         cursor.close()
 
 
@@ -220,7 +221,7 @@ async def init_db():
         return
 
     from app.user import models as user_models
-    # from app.product import models as product_models
+    from app.product import models as product_models  # noqa: F401 — регистрирует таблицы в metadata
 
     def _already_migrated(connection) -> bool:
         return inspect(connection).has_table("alembic_version")

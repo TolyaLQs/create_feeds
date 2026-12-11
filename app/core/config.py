@@ -56,5 +56,7 @@ class Config:
     RATE_LIMIT_PER_MINUTE: int = int(os.getenv("RATE_LIMIT_PER_MINUTE", "600"))
     ALLOWED_HOSTS: str = os.getenv("ALLOWED_HOSTS", "127.0.0.1,localhost")
     SQL_ECHO: bool = _env_bool("SQL_ECHO")
+    UPLOAD_DIR: str = os.getenv("UPLOAD_DIR", "uploads")
+
 
 config = Config()

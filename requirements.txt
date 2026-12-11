@@ -14,3 +14,6 @@ bcrypt==4.0.1
 pillow
 gunicorn
 python-multipart
+aiofiles
+httpx
+openpyxl
