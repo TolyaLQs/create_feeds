@@ -1,0 +1,54 @@
+{% extends "base.html" %}
+{% block title %}Вход — Create feed{% endblock %}
+{% block content %}
+<section class="card">
+    <h1>Вход</h1>
+    <form id="login-form" novalidate>
+        <label>Email
+            <input type="email" name="email" required autocomplete="username">
+        </label>
+        <label>Пароль
+            <input type="password" name="password" required autocomplete="current-password">
+        </label>
+        <button class="button" type="submit">Войти</button>
+        <p id="login-error" class="error" hidden></p>
+        <p id="login-ok" class="success" hidden></p>
+    </form>
+</section>
+
+<script>
+document.getElementById("login-form").addEventListener("submit", async (event) => {
+    event.preventDefault();
+    const form = event.target;
+    const errorBox = document.getElementById("login-error");
+    const okBox = document.getElementById("login-ok");
+    errorBox.hidden = true;
+    okBox.hidden = true;
+
+    const payload = {
+        email: form.email.value.trim(),
+        password: form.password.value,
+    };
+
+    try {
+        const response = await fetch("/auth/login", {
+            method: "POST",
+            headers: {"Content-Type": "application/json"},
+            body: JSON.stringify(payload),
+        });
+        const data = await response.json().catch(() => ({}));
+        if (!response.ok) {
+            throw new Error(data.detail || "Не удалось войти");
+        }
+        localStorage.setItem("token", data.token);
+        localStorage.setItem("user", JSON.stringify(data.user || {}));
+        okBox.textContent = "Вход выполнен, перенаправляем…";
+        okBox.hidden = false;
+        setTimeout(() => { window.location.href = "/"; }, 700);
+    } catch (err) {
+        errorBox.textContent = err.message;
+        errorBox.hidden = false;
+    }
+});
+</script>
+{% endblock %}

@@ -1,0 +1,95 @@
+<!DOCTYPE html>
+<html lang="ru">
+<head>
+    <meta charset="utf-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1">
+    <title>{% block title %}Create feed{% endblock %}</title>
+    <link rel="stylesheet" href="/static/css/style.css">
+</head>
+<body>
+<header class="header">
+    <a class="brand" href="/">Create feed</a>
+    <nav>
+        <a href="/">Главная</a>
+        <a href="/catalog">Каталог</a>
+        {% if debug %}<a href="/docs">API</a>{% endif %}
+        <span class="nav-sep" aria-hidden="true"></span>
+        {# блок входа: скрипт ниже показывает нужный вариант по наличию токена #}
+        <span class="nav-user" id="nav-user" data-auth="in" hidden>
+            <span class="nav-avatar" id="nav-avatar">?</span>
+            <span class="nav-name" id="nav-name"></span>
+        </span>
+        <a class="nav-login" href="/login" data-auth="out">Войти</a>
+        <button class="nav-button" id="nav-logout" type="button" data-auth="in" hidden>Выйти</button>
+    </nav>
+</header>
+<main class="container {% block container_class %}{% endblock %}">
+    {% block content %}{% endblock %}
+</main>
+<footer class="footer">Генератор товарных фидов для маркетплейсов</footer>
+
+<script>
+(function () {
+    function readUser() {
+        try { return JSON.parse(localStorage.getItem("user") || "null"); } catch (e) { return null; }
+    }
+
+    // Показывает в шапке состояние входа и подсвечивает активный пункт меню
+    function applyAuthUI() {
+        const token = localStorage.getItem("token");
+        const user = readUser();
+
+        document.querySelectorAll('[data-auth="in"]').forEach((el) => { el.hidden = !token; });
+        document.querySelectorAll('[data-auth="out"]').forEach((el) => { el.hidden = !!token; });
+
+        if (token) {
+            const name = (user && (user.username || user.email)) || "Пользователь";
+            const nameBox = document.getElementById("nav-name");
+            const avatar = document.getElementById("nav-avatar");
+            if (nameBox) {
+                nameBox.textContent = name;
+                nameBox.title = (user && user.email) || name;
+            }
+            if (avatar) {
+                avatar.textContent = name.trim().charAt(0).toUpperCase() || "?";
+                avatar.title = (user && user.email) || name;
+            }
+        }
+
+        const path = location.pathname;
+        document.querySelectorAll(".header nav a[href]").forEach((link) => {
+            link.classList.toggle("active", link.getAttribute("href") === path);
+        });
+
+        const heroUser = document.getElementById("hero-user");
+        if (heroUser) {
+            heroUser.textContent = token
+                ? "Вы вошли как " + ((user && (user.username || user.email)) || "Пользователь") + "."
+                : "";
+        }
+    }
+
+    window.applyAuthUI = applyAuthUI;
+    applyAuthUI();  // скрипт в конце body — DOM выше уже построен
+
+    // Выход: снимаем токен на сервере (если он ещё валиден) и чистим локально
+    document.addEventListener("click", async (event) => {
+        const button = event.target.closest("#nav-logout");
+        if (!button) return;
+        button.disabled = true;
+        try {
+            await fetch("/auth/logout", {
+                method: "POST",
+                headers: {"Authorization": "Bearer " + (localStorage.getItem("token") || "")},
+            });
+        } catch (e) { /* сервер недоступен — токен всё равно убираем локально */ }
+        localStorage.removeItem("token");
+        localStorage.removeItem("user");
+        applyAuthUI();
+        button.disabled = false;
+        if (location.pathname !== "/") location.href = "/";
+    });
+})();
+</script>
+</body>
+</html>

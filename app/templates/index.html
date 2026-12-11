@@ -1,0 +1,32 @@
+{% extends "base.html" %}
+{% block title %}Create feed — главная{% endblock %}
+{% block content %}
+<section class="hero">
+    <h1>Генератор товарных фидов</h1>
+    <p>
+        Загрузите выгрузку товаров (CSV, XML/YML, XLSX или JSON), получите нормализованный каталог
+        и готовый YML-фид для маркетплейсов.
+    </p>
+    <p class="actions">
+        <a class="button" href="/catalog">Каталог и выгрузки</a>
+        <a class="button button-ghost" href="/login" data-auth="out">Войти</a>
+        <a class="button button-ghost" href="/products/sites">Каталоги (API)</a>
+    </p>
+    <p class="hint" id="hero-user" data-auth="in" hidden></p>
+</section>
+
+<section class="steps">
+    <div class="step">
+        <h2>1. Загрузка</h2>
+        <p>POST <code>/products/site/{id}/uploadfile</code> — CSV, XML/YML, XLSX, JSON до 50 МБ. Один файл на каталог.</p>
+    </div>
+    <div class="step">
+        <h2>2. Импорт</h2>
+        <p>POST <code>/products/site/{id}/import</code> — разбор, категории, характеристики, статусы.</p>
+    </div>
+    <div class="step">
+        <h2>3. Фид</h2>
+        <p>GET <code>/products/site/{id}/feed.yml</code> — готовый YML для площадки.</p>
+    </div>
+</section>
+{% endblock %}

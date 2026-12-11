@@ -1,0 +1,458 @@
+{% extends "base.html" %}
+{% block title %}Каталог — Create feed{% endblock %}
+{% block container_class %}container-wide{% endblock %}
+{% block content %}
+<section class="card card-wide">
+    <h1>Каталог и выгрузки</h1>
+
+    <div id="auth-block">
+        <p>Чтобы работать с каталогом, <a href="/login">войдите</a>.</p>
+    </div>
+
+    <div id="app" hidden>
+        <div class="row">
+            <label class="grow">Каталог
+                <select id="site-select"></select>
+            </label>
+            <button class="button button-ghost" id="site-add" type="button">+ Новый</button>
+        </div>
+
+        <hr>
+
+        <h2>1. Файл выгрузки</h2>
+        <p class="hint">Каждый каталог хранит только один файл — новая загрузка заменяет предыдущий.
+            Форматы: CSV, XML/YML, XLSX, JSON.</p>
+        <div class="row">
+            <input type="file" id="file-input" accept=".csv,.xml,.yml,.xlsx,.json" class="grow">
+            <button class="button" id="upload-btn" type="button">Загрузить</button>
+        </div>
+        <div class="progress" id="upload-progress" hidden>
+            <div class="progress-bar" id="upload-bar"></div>
+        </div>
+        <p class="status" id="upload-status" hidden></p>
+
+        <p class="hint">Текущий файл: <b id="current-file">—</b> <span id="file-size"></span></p>
+        <div class="row">
+            <button class="button button-ghost" id="preview-btn" type="button" disabled>Просмотр</button>
+            <a class="button button-ghost" id="download-link" href="#" target="_blank" hidden>Скачать</a>
+        </div>
+        <div id="preview" hidden></div>
+
+        <hr>
+
+        <h2>2. Анализ и импорт</h2>
+        <button class="button" id="analyze-btn" type="button" disabled>Разобрать файл</button>
+        <div class="progress" id="job-progress" hidden>
+            <div class="progress-bar" id="job-bar"></div>
+        </div>
+        <p class="status" id="job-status" hidden></p>
+        <div id="report" hidden></div>
+
+        <hr>
+
+        <h2>3. Товары каталога</h2>
+        <div id="products"></div>
+        <div class="row">
+            <button class="button button-ghost" id="prev-page" type="button" hidden>← Назад</button>
+            <span id="page-info" class="hint"></span>
+            <button class="button button-ghost" id="next-page" type="button" hidden>Вперёд →</button>
+        </div>
+        <p><a class="button button-ghost" id="feed-link" href="#" target="_blank" hidden>Скачать feed.yml</a></p>
+    </div>
+</section>
+
+<script>
+const $ = (id) => document.getElementById(id);
+let token = localStorage.getItem("token");
+let siteId = null;
+let currentFile = null;
+let page = 1;
+
+function headers(extra) {
+    return Object.assign({"Authorization": "Bearer " + token}, extra || {});
+}
+
+function showError(box, text) {
+    box.textContent = text;
+    box.hidden = false;
+    box.className = "status error";
+}
+
+function showOk(box, text) {
+    box.textContent = text;
+    box.hidden = false;
+    box.className = "status success";
+}
+
+async function api(method, url, body) {
+    const opts = {method: method, headers: headers({"Content-Type": "application/json"})};
+    if (body !== undefined) opts.body = JSON.stringify(body);
+    const resp = await fetch(url, opts);
+    const data = await resp.json().catch(() => ({}));
+    if (!resp.ok) {
+        const detail = data.detail;
+        throw new Error(typeof detail === "string" ? detail : JSON.stringify(detail) || resp.statusText);
+    }
+    return data;
+}
+
+function escapeHtml(text) {
+    return String(text).replace(/[&<>"']/g, (c) =>
+        ({"&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;"}[c]));
+}
+
+function formatSize(bytes) {
+    if (bytes == null) return "";
+    if (bytes < 1024) return bytes + " Б";
+    if (bytes < 1024 * 1024) return (bytes / 1024).toFixed(1) + " КБ";
+    return (bytes / 1024 / 1024).toFixed(1) + " МБ";
+}
+
+// ---------- текущий файл каталога ----------
+function setFileInfo(file) {
+    const has = !!file;
+    currentFile = has ? file.filename : null;
+    $("current-file").textContent = has ? file.filename : "—";
+    $("file-size").textContent = has ? `(${formatSize(file.size)})` : "";
+    $("analyze-btn").disabled = !has;
+    $("preview-btn").disabled = !has;
+    $("download-link").hidden = !has;
+    if (has) $("download-link").href = `/products/site/${siteId}/file`;
+    if (!has) $("preview").hidden = true;
+}
+
+// ---------- каталог и товары ----------
+async function loadSites() {
+    const data = await api("GET", "/products/sites?per_page=100");
+    const select = $("site-select");
+    select.innerHTML = "";
+    for (const site of data.sites) {
+        const opt = document.createElement("option");
+        opt.value = site.site_id;
+        opt.textContent = site.site_name;
+        select.appendChild(opt);
+    }
+    if (data.sites.length) {
+        siteId = data.sites[0].site_id;
+        select.value = siteId;
+        await onSiteChanged();
+    } else {
+        $("feed-link").hidden = true;
+        setFileInfo(null);
+    }
+}
+
+async function onSiteChanged() {
+    siteId = parseInt($("site-select").value, 10);
+    $("report").hidden = true;
+    $("preview").hidden = true;
+    $("feed-link").hidden = false;
+    $("feed-link").href = `/products/site/${siteId}/feed.yml`;
+    page = 1;
+    await loadSite();
+}
+
+async function loadSite() {
+    if (!siteId) return;
+    const data = await api("GET", `/products/site/${siteId}?page=${page}&per_page=10`);
+    setFileInfo(data.file);
+    renderProducts(data);
+}
+
+// ---------- таблица товаров: колонки = параметры файла ----------
+function fmtCell(value) {
+    if (value === null || value === undefined || value === "") return "";
+    if (Array.isArray(value)) return value.join(", ");
+    if (typeof value === "object") return JSON.stringify(value);
+    return String(value);
+}
+
+function fmtPrice(price) {
+    if (price === null || price === undefined || price === "") return "—";
+    const num = Number(price);
+    return Number.isFinite(num) ? num.toLocaleString("ru-RU") : String(price);
+}
+
+function renderProducts(data) {
+    const box = $("products");
+    box.innerHTML = "";
+    const products = data.products || [];
+
+    $("page-info").textContent = `Страница ${data.page} из ${Math.max(data.pages, 1)} · товаров: ${data.total}`;
+    $("prev-page").hidden = data.page <= 1;
+    $("next-page").hidden = data.page >= data.pages;
+
+    if (!products.length) {
+        box.innerHTML = '<p class="hint">Пока нет товаров — загрузите и разберите файл.</p>';
+        return;
+    }
+
+    // Служебные роли уже имеют собственные колонки (Артикул / Название / Цена)
+    const taken = new Set();
+    for (const p of products) {
+        const roles = p.roles || {};
+        for (const role of ["external_id", "name", "price"]) {
+            if (roles[role]) taken.add(roles[role]);
+        }
+    }
+    // Остальные параметры файла становятся колонками — в порядке встречи в файле
+    const dynamic = [];
+    for (const p of products) {
+        for (const key of Object.keys(p.fields || {})) {
+            if (!taken.has(key) && !dynamic.includes(key)) dynamic.push(key);
+        }
+    }
+
+    const showSku = products.some((p) => p.external_id);
+    const head = ["ID"];
+    if (showSku) head.push("Артикул");
+    head.push("Название", "Цена", "Статус");
+
+    const esc = escapeHtml;
+    const thead = "<tr>"
+        + head.map((h) => `<th>${esc(h)}</th>`).join("")
+        + dynamic.map((tag) => `<th title="Параметр: ${esc(tag)}">${esc(tag)}</th>`).join("")
+        + "</tr>";
+
+    const tbody = products.map((p) => {
+        const fields = p.fields || {};
+        const name = fmtCell(p.name);
+        const sku = fmtCell(p.external_id);
+        const cells = [`<td class="col-id">${p.product_id}</td>`];
+        if (showSku) {
+            cells.push(`<td>${sku ? esc(sku) : '<span class="empty">—</span>'}</td>`);
+        }
+        cells.push(
+            `<td class="col-name" title="${esc(name)}">${name ? esc(name) : '<span class="empty">—</span>'}</td>`,
+            `<td class="num">${esc(fmtPrice(p.price))}</td>`,
+            `<td><span class="badge badge-${esc(p.status)}">${esc(p.status)}</span></td>`
+        );
+        for (const tag of dynamic) {
+            const text = fmtCell(fields[tag]);
+            cells.push(text
+                ? `<td title="${esc(text)}">${esc(text)}</td>`
+                : `<td class="empty" title="Нет значения">—</td>`);
+        }
+        return `<tr>${cells.join("")}</tr>`;
+    }).join("");
+
+    box.innerHTML = `
+        <p class="hint table-hint">Параметры файла — колонки таблицы. Прокрутка по горизонтали →</p>
+        <div class="table-scroll">
+            <table class="data-table">
+                <thead>${thead}</thead>
+                <tbody>${tbody}</tbody>
+            </table>
+        </div>`;
+}
+
+// ---------- загрузка файла с прогрессом (XHR) ----------
+$("upload-btn").addEventListener("click", () => {
+    const input = $("file-input");
+    if (!input.files.length) { showError($("upload-status"), "Выберите файл"); return; }
+    if (!siteId) { showError($("upload-status"), "Создайте каталог"); return; }
+
+    const file = input.files[0];
+    const form = new FormData();
+    form.append("file", file);
+
+    const xhr = new XMLHttpRequest();
+    xhr.open("POST", `/products/site/${siteId}/uploadfile`);
+    xhr.setRequestHeader("Authorization", "Bearer " + token);
+
+    const progress = $("upload-progress");
+    const bar = $("upload-bar");
+    const status = $("upload-status");
+    progress.hidden = false;
+    bar.style.width = "0%";
+    status.hidden = false;
+    status.className = "status";
+    $("upload-btn").disabled = true;
+
+    xhr.upload.onprogress = (e) => {
+        if (e.lengthComputable) {
+            const pct = Math.round((e.loaded / e.total) * 100);
+            bar.style.width = pct + "%";
+            status.textContent = `Загрузка файла: ${pct}% (${e.loaded} из ${e.total} байт)`;
+        }
+    };
+    xhr.onload = () => {
+        $("upload-btn").disabled = false;
+        let data = {};
+        try { data = JSON.parse(xhr.responseText); } catch (e) {}
+        if (xhr.status >= 200 && xhr.status < 300) {
+            bar.style.width = "100%";
+            const note = data.replaced
+                ? `Файл «${data.filename}» заменил предыдущий.`
+                : `Файл «${data.filename}» сохранён.`;
+            showOk(status, `${note} (${formatSize(data.size)}) Нажмите «Разобрать файл».`);
+            setFileInfo({filename: data.filename, size: data.size});
+            $("report").hidden = true;
+            $("preview").hidden = true;
+        } else {
+            progress.hidden = true;
+            showError(status, data.detail || `Ошибка загрузки (HTTP ${xhr.status})`);
+        }
+    };
+    xhr.onerror = () => {
+        $("upload-btn").disabled = false;
+        progress.hidden = true;
+        showError(status, "Ошибка сети при загрузке файла");
+    };
+    xhr.send(form);
+});
+
+// ---------- просмотр файла ----------
+$("preview-btn").addEventListener("click", async () => {
+    if (!siteId) return;
+    const box = $("preview");
+    if (!box.hidden) { box.hidden = true; return; }  // повторное нажатие — свернуть
+    box.hidden = false;
+    box.innerHTML = '<p class="hint">Загрузка содержимого файла…</p>';
+    try {
+        const data = await api("GET", `/products/site/${siteId}/file/preview`);
+        renderPreview(data);
+    } catch (err) {
+        box.innerHTML = `<p class="error">${escapeHtml(err.message)}</p>`;
+    }
+});
+
+function renderPreview(data) {
+    const box = $("preview");
+    const fields = data.fields || [];
+    const rows = data.rows || [];
+    if (!fields.length) {
+        box.innerHTML = `<p class="hint">В файле «${escapeHtml(data.filename || "")}» не найдено полей.</p>`;
+        return;
+    }
+    const head = fields.map((f) => `<th>${escapeHtml(f)}</th>`).join("");
+    const body = rows.map((row) =>
+        "<tr>" + fields.map((f) =>
+            `<td>${escapeHtml(row[f] == null ? "" : String(row[f]))}</td>`).join("") + "</tr>"
+    ).join("");
+    box.innerHTML = `
+        <p class="hint">Файл «${escapeHtml(data.filename || "")}» — строк: <b>${data.total}</b>,
+            показано: ${rows.length}${data.truncated ? " (первые строки)" : ""}.</p>
+        ${(data.warnings || []).map((w) => `<p class="hint">⚠ ${escapeHtml(w)}</p>`).join("")}
+        <div class="preview-scroll">
+            <table class="fields preview-table">
+                <thead><tr>${head}</tr></thead>
+                <tbody>${body}</tbody>
+            </table>
+        </div>`;
+    box.hidden = false;
+}
+
+// ---------- анализ с поллингом стадий ----------
+$("analyze-btn").addEventListener("click", async () => {
+    if (!siteId) return;
+    const status = $("job-status");
+    const progress = $("job-progress");
+    const bar = $("job-bar");
+    $("analyze-btn").disabled = true;
+    $("report").hidden = true;
+    progress.hidden = false;
+    status.hidden = false;
+    status.className = "status";
+
+    try {
+        // файл не передаём — сервер разбирает текущий файл каталога
+        const started = await api("POST", `/products/site/${siteId}/analyze`);
+        await pollJob(started.job_id);
+    } catch (err) {
+        showError(status, err.message);
+        $("analyze-btn").disabled = false;
+    }
+});
+
+function sleep(ms) { return new Promise((r) => setTimeout(r, ms)); }
+
+async function pollJob(jobId) {
+    const status = $("job-status");
+    const bar = $("job-bar");
+    const stageNames = {
+        queued: "В очереди",
+        analyzing: "Анализ файла",
+        importing: "Импорт товаров",
+        done: "Готово",
+        error: "Ошибка",
+    };
+    for (;;) {
+        let job;
+        try {
+            job = await api("GET", `/products/site/${siteId}/jobs/${jobId}`);
+        } catch (err) {
+            showError(status, "Не удалось получить статус задачи: " + err.message);
+            break;
+        }
+        bar.style.width = (job.progress || 0) + "%";
+        status.textContent = `${stageNames[job.stage] || job.stage}: ${job.message || ""} (${job.progress || 0}%)`;
+        status.className = "status" + (job.stage === "error" ? " error" : job.stage === "done" ? " success" : "");
+
+        if (job.stage === "done") {
+            renderReport(job.report);
+            await loadSite();
+            break;
+        }
+        if (job.stage === "error") {
+            showError(status, "Ошибка: " + (job.error || "неизвестная"));
+            break;
+        }
+        await sleep(600);
+    }
+    $("analyze-btn").disabled = !currentFile;
+}
+
+function renderReport(report) {
+    if (!report) return;
+    const box = $("report");
+    const errors = (report.errors || []).map((e) =>
+        `<li>строка ${e.row}: ${escapeHtml(e.message)}</li>`).join("");
+    const warnings = (report.warnings || []).map((w) => `<li>${escapeHtml(w)}</li>`).join("");
+    box.innerHTML = `
+        <h3>Отчёт по файлу</h3>
+        <ul>
+            <li>Найдено параметров (полей): <b>${(report.fields || []).length}</b></li>
+            <li>Разобрано товаров: <b>${report.parsed ?? 0}</b></li>
+            <li>Создано: <b>${report.created ?? 0}</b> · Обновлено: <b>${report.updated ?? 0}</b> · Без изменений: <b>${report.unchanged ?? 0}</b></li>
+        </ul>
+        <p class="hint">Поля: ${escapeHtml((report.fields || []).join(", "))}</p>
+        ${errors ? `<h4 class="error">Ошибки строк</h4><ul class="error">${errors}</ul>` : ""}
+        ${warnings ? `<h4>Предупреждения</h4><ul>${warnings}</ul>` : ""}`;
+    box.hidden = false;
+}
+
+// ---------- прочее ----------
+$("site-select").addEventListener("change", onSiteChanged);
+
+$("site-add").addEventListener("click", async () => {
+    const name = prompt("Название каталога:");
+    if (name === null) return;
+    try {
+        await api("POST", "/products/site/add", name.trim() ? {name: name.trim()} : {});
+        await loadSites();
+    } catch (err) {
+        alert(err.message);
+    }
+});
+
+$("prev-page").addEventListener("click", async () => { page -= 1; await loadSite(); });
+$("next-page").addEventListener("click", async () => { page += 1; await loadSite(); });
+
+(async function init() {
+    if (!token) return;
+    try {
+        await loadSites();
+        $("auth-block").hidden = true;
+        $("app").hidden = false;
+    } catch (err) {
+        if (/401|авторизац/i.test(err.message)) {
+            localStorage.removeItem("token");
+            $("auth-block").innerHTML = '<p>Сессия истекла — <a href="/login">войдите</a> снова.</p>';
+        } else {
+            $("auth-block").innerHTML = `<p class="error">${escapeHtml(err.message)}</p>`;
+        }
+    }
+})();
+</script>
+{% endblock %}
